@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gestor GameDev</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎮</text></svg>">
+  <script>
+    // Aplica o tema salvo antes de pintar, para não piscar.
+    try { const t = localStorage.getItem('theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}
+  </script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <a href="#/" class="workspace">
+        <span class="workspace-icon">🎮</span>
+        <span class="workspace-name">Gestor GameDev</span>
+      </a>
+      <nav class="side-nav">
+        <a href="#/" class="side-link" data-nav="home"><span class="side-icon">⌂</span>Início</a>
+      </nav>
+      <div class="side-section">
+        <div class="side-heading">
+          <span>Jogos</span>
+          <button class="icon-btn" id="side-new" title="Novo jogo" aria-label="Novo jogo">+</button>
+        </div>
+        <div id="side-games"></div>
+      </div>
+      <div class="side-foot">
+        <button class="side-link" id="theme-btn"></button>
+      </div>
+    </aside>
+    <div class="scrim" id="scrim"></div>
+
+    <div class="main">
+      <header class="topbar">
+        <button class="icon-btn menu-btn" id="menu-btn" aria-label="Abrir menu">☰</button>
+        <nav class="crumbs" id="crumbs"></nav>
+      </header>
+      <main id="app"></main>
+    </div>
+  </div>
+
+  <div id="layer"></div>
+  <div id="lightbox" hidden><img alt=""></div>
+  <div id="toast" role="status" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
