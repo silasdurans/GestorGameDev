@@ -13,12 +13,12 @@ const ROLES = { '': 'Sem papel', jogavel: 'Jogável', gigante: 'Gigante', ameaca
 const STAGES = { conceito: 'Conceito', modelado: 'Modelado', rigado: 'Rigado', animado: 'Animado', no_jogo: 'No jogo' };
 const NOTE_COLORS = ['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
 const EMOJIS = '🎮 🕹️ 👾 🎲 🃏 ♟️ 🧩 🗡️ 🛡️ 🏹 🔮 🧙 🐉 👻 💀 🤖 🚀 🛸 🌌 🪐 🏎️ ⚽ 🏰 🌲 🌊 🔥 ⚡ ❄️ 🌙 ☀️ 🍄 🐱 🦊 🐸 🐙 🪰 🕷️ 💎 🗺️ 🧪 🎵 🎨 💡 📦 ⭐ ❤️ 🏝️ 🦖'.split(' ');
-const VIEWS = { kanban: '▦ Kanban', mural: '◫ Mural', personagens: '♟ Personagens', geral: '≡ Visão geral' };
+const VIEWS = { kanban: '▦ Kanban', mural: '◫ Mural', personagens: '♟ Personagens', notas: '✎ Bloco de notas', geral: '≡ Visão geral' };
 const VIEWABLE_MODELS = /\.(glb|gltf)$/i;
 
 const app = document.getElementById('app');
 const layer = document.getElementById('layer');
-const ui = { statusFilter: '', search: '', zoom: 1 };
+const ui = { statusFilter: '', search: '', cams: {} };
 let games = [];
 
 // --- Utilidades --------------------------------------------------------
@@ -200,17 +200,43 @@ function withMenu(el, buildItems, button) {
   });
 }
 
-function emojiMenu(anchor, onPick) {
-  const grid = html('<div class="emoji-grid"></div>');
-  EMOJIS.forEach((em) => {
-    const b = html(`<button>${em}</button>`);
-    b.addEventListener('click', () => {
-      closeMenu();
-      onPick(em);
+// Seletor com todos os emojis e busca em português (emoji-picker-element, carregado sob demanda).
+// Sem internet, cai na grade curta de EMOJIS.
+const EMOJI_PICKER = 'https://cdn.jsdelivr.net/npm/emoji-picker-element@1.26.3';
+const EMOJI_DATA = 'https://cdn.jsdelivr.net/npm/emoji-picker-element-data@1.7.2/pt/cldr/data.json';
+let emojiPickerModules = null;
+const loadEmojiPicker = () => (emojiPickerModules ??= Promise.all([
+  import(`${EMOJI_PICKER}/index.js`),
+  import(`${EMOJI_PICKER}/i18n/pt_BR.js`),
+]).catch((err) => {
+  emojiPickerModules = null;
+  throw err;
+}));
+
+async function emojiMenu(anchor, onPick) {
+  const pick = (em) => {
+    closeMenu();
+    onPick(em);
+  };
+  try {
+    const [{ Picker }, { default: i18n }] = await loadEmojiPicker();
+    const picker = new Picker({ locale: 'pt', dataSource: EMOJI_DATA, i18n });
+    const dark = document.documentElement.dataset.theme === 'dark'
+      || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+    picker.classList.add(dark ? 'dark' : 'light');
+    picker.addEventListener('emoji-click', (e) => pick(e.detail.unicode));
+    menu(anchor, [], { content: picker }).classList.add('emoji-menu');
+    // Já abre com o cursor na busca.
+    requestAnimationFrame(() => picker.shadowRoot?.querySelector('input')?.focus());
+  } catch {
+    const grid = html('<div class="emoji-grid"></div>');
+    EMOJIS.forEach((em) => {
+      const b = html(`<button>${em}</button>`);
+      b.addEventListener('click', () => pick(em));
+      grid.append(b);
     });
-    grid.append(b);
-  });
-  menu(anchor, [], { head: 'Ícone', content: grid });
+    menu(anchor, [], { head: 'Ícone', content: grid });
+  }
 }
 
 function openModal(node, onClose) {
@@ -293,6 +319,17 @@ const gameMenuItems = (g) => [
   { label: '🗑 Excluir jogo', danger: true, onClick: () => deleteGame(g) },
 ];
 
+const linkHost = (url) => {
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; }
+};
+const LINK_ICONS = [
+  [/itch\.io$/, '🕹️'], [/github\.com$|gitlab\.com$/, '🐙'], [/steampowered\.com$|steamcommunity\.com$/, '🎮'],
+  [/youtube\.com$|youtu\.be$|vimeo\.com$/, '▶️'], [/drive\.google\.com$|docs\.google\.com$|dropbox\.com$/, '📁'],
+  [/figma\.com$|miro\.com$|milanote\.com$/, '🎨'], [/notion\.so$|notion\.site$/, '📝'], [/discord\.(gg|com)$/, '💬'],
+  [/trello\.com$/, '▦'], [/sketchfab\.com$/, '◆'],
+];
+const linkIcon = (url) => LINK_ICONS.find(([re]) => re.test(linkHost(url)))?.[1] || '🔗';
+
 const currentGameId = () => Number(location.hash.match(/^#\/jogo\/(\d+)/)?.[1]) || null;
 
 // --- Sidebar -----------------------------------------------------------
@@ -336,6 +373,7 @@ function setCrumbs(parts) {
 // --- Router ------------------------------------------------------------
 
 function route() {
+  setMuralFull(false);
   closeMenu();
   closeSidebar();
   layer.innerHTML = '';
@@ -470,7 +508,9 @@ async function renderGame(id, view) {
   $('#top-actions').replaceChildren(top);
   top.addEventListener('click', () => menu(top, [
     { label: '☺ Trocar ícone', onClick: () => emojiMenu(top, (em) => save({ icon: em }).then(() => ($('#g-icon').textContent = em))) },
+    { label: g.cover ? '🖼 Trocar capa' : '🖼 Adicionar capa', onClick: uploadCover },
     ...(g.cover ? [{ label: '✕ Remover capa', onClick: () => save({ cover: null }).then(() => renderGame(id, view)) }] : []),
+    { label: '🔗 Adicionar link', onClick: () => editLink(null, $('#g-links .link-add')) },
     'sep',
     { label: '🗑 Excluir jogo', danger: true, onClick: () => deleteGame(g) },
   ]));
@@ -484,15 +524,25 @@ async function renderGame(id, view) {
     return updated;
   };
 
+  async function uploadCover() {
+    const [file] = await pickFile('image/*');
+    if (!file) return;
+    const fd = new FormData();
+    fd.append('file', file);
+    if (await attempt(() => api('POST', `/api/games/${g.id}/cover`, fd))) renderGame(id, view);
+  }
+
   app.innerHTML = `
     ${g.cover ? `<div class="cover" style="background-image:url('/uploads/${esc(g.cover)}')">
-      <div class="cover-actions"><button class="btn" id="rm-cover">Remover capa</button></div></div>` : ''}
+      <div class="cover-actions"><button class="btn" id="change-cover">Trocar capa</button><button class="btn" id="rm-cover">Remover capa</button></div></div>` : ''}
     <div class="game-head ${g.cover ? 'has-cover' : ''}">
+      ${g.cover ? '' : '<div class="head-actions"><button class="btn" id="add-cover">🖼 Adicionar capa</button></div>'}
       <button class="page-icon" id="g-icon" title="Trocar ícone">${esc(g.icon)}</button>
       <div class="game-title" id="g-name">${esc(g.name)}</div>
       <div class="props">
         <div class="prop"><div class="prop-name">◉ Etapa</div><div class="prop-value" id="g-status">${statusTag(g.status)}</div></div>
         <div class="prop"><div class="prop-name">≡ Gênero</div><div class="prop-value"><input class="bare" id="g-genre" value="${esc(g.genre)}" placeholder="Vazio" maxlength="80"></div></div>
+        <div class="prop"><div class="prop-name">🔗 Links</div><div class="prop-value static links" id="g-links"></div></div>
         <div class="prop"><div class="prop-name">◷ Atualizado</div><div class="prop-value static">${fmtDate(g.updated_at)}</div></div>
       </div>
       <div class="views">
@@ -505,6 +555,57 @@ async function renderGame(id, view) {
     await save({ cover: null });
     renderGame(id, view);
   });
+  $('#change-cover')?.addEventListener('click', uploadCover);
+  $('#add-cover')?.addEventListener('click', uploadCover);
+
+  // Links do jogo: chips que abrem em nova aba; clique direito ou ⋯ para editar/excluir.
+  let links = (await attempt(() => api('GET', `/api/games/${g.id}/links`))) || [];
+  const linksEl = $('#g-links');
+  const renderLinks = () => {
+    linksEl.replaceChildren();
+    for (const l of links) {
+      const chip = html(`<a class="link-chip" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${esc(l.url)}">
+        <span class="link-icon">${linkIcon(l.url)}</span><span class="link-text">${esc(l.title || linkHost(l.url))}</span>
+        <button class="link-more" title="Opções" aria-label="Opções do link">⋯</button></a>`);
+      withMenu(chip, () => [
+        { label: '↗ Abrir', onClick: () => window.open(l.url, '_blank', 'noopener') },
+        { label: '✎ Editar', onClick: () => editLink(l, chip) },
+        { label: '⧉ Copiar link', onClick: () => navigator.clipboard.writeText(l.url).then(() => toast('Link copiado')) },
+        'sep',
+        { label: '🗑 Excluir link', danger: true, onClick: async () => {
+          if (!(await confirmDialog(`Excluir o link "${l.title || linkHost(l.url)}"?`, { detail: '' }))) return;
+          await attempt(() => api('DELETE', `/api/links/${l.id}`));
+          links = links.filter((x) => x.id !== l.id);
+          renderLinks();
+        } },
+      ], $('.link-more', chip));
+      linksEl.append(chip);
+    }
+    const add = html(`<button class="link-add" title="Adicionar link">${links.length ? '+' : '+ Adicionar link'}</button>`);
+    add.addEventListener('click', () => editLink(null, add));
+    linksEl.append(add);
+  };
+  function editLink(l, anchor) {
+    const form = html(`<form class="link-form">
+      <input class="input" name="url" placeholder="https://… (itch.io, GitHub, Drive, trailer…)" required>
+      <input class="input" name="title" placeholder="Nome (opcional)" maxlength="120">
+      <div class="link-form-actions"><button class="btn primary">${l ? 'Salvar' : 'Adicionar'}</button></div>
+    </form>`);
+    form.elements.url.value = l?.url || '';
+    form.elements.title.value = l?.title || '';
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const body = { url: form.elements.url.value, title: form.elements.title.value };
+      const saved = await attempt(() => (l ? api('PATCH', `/api/links/${l.id}`, body) : api('POST', `/api/games/${g.id}/links`, body)));
+      if (!saved) return;
+      closeMenu();
+      links = l ? links.map((x) => (x.id === saved.id ? saved : x)) : [...links, saved];
+      renderLinks();
+    });
+    menu(anchor || linksEl, [], { head: l ? 'Editar link' : 'Novo link', content: form });
+    form.elements.url.focus();
+  }
+  renderLinks();
   $('#g-icon').addEventListener('click', (e) => emojiMenu(e.currentTarget, async (em) => {
     $('#g-icon').textContent = em;
     await save({ icon: em });
@@ -526,6 +627,7 @@ async function renderGame(id, view) {
   if (view === 'kanban') renderKanban(el, g);
   else if (view === 'mural') renderMural(el, g, rerender);
   else if (view === 'personagens') renderCharacters(el, g);
+  else if (view === 'notas') renderIdeas(el, g);
   else renderOverview(el, g);
 }
 
@@ -845,6 +947,27 @@ document.addEventListener('paste', (e) => {
 });
 window.addEventListener('hashchange', () => (muralPaste = null));
 
+// Tela cheia do mural: o mapa cobre a janela (CSS) e, se o navegador deixar, a tela inteira.
+// Cobrir a janela em vez de pôr só o mural em fullscreen mantém menus e modais visíveis.
+function setMuralFull(on) {
+  const was = document.body.classList.contains('mural-full');
+  if (on === was) return;
+  document.body.classList.toggle('mural-full', on);
+  const btn = $('[data-act=full]');
+  if (btn) {
+    btn.textContent = on ? '✕ Sair da tela cheia' : '⛶';
+    btn.title = on ? 'Sair da tela cheia (F ou Esc)' : 'Tela cheia (F)';
+    btn.classList.toggle('icon-btn', !on);
+    btn.classList.toggle('btn', on);
+  }
+  if (on) document.documentElement.requestFullscreen?.().catch(() => {});
+  else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+// Esc do navegador sai do fullscreen: sai do modo tela cheia junto.
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) setMuralFull(false);
+});
+
 async function renderMural(el, g, rerenderGame) {
   const items = await attempt(() => api('GET', `/api/games/${g.id}/board`));
   if (!items) return;
@@ -854,43 +977,88 @@ async function renderMural(el, g, rerenderGame) {
     <div class="mural-bar">
       <button class="btn" data-act="note">+ Nota</button>
       <button class="btn" data-act="image">+ Imagem</button>
-      <span class="faint" style="font-size:12px;margin-left:8px">Clique duplo cria uma nota · cole (Ctrl+V) ou solte imagens · clique direito para opções</span>
+      <span class="faint" style="font-size:12px;margin-left:8px">Roda do mouse: zoom · segure o botão direito para mover · clique duplo cria nota · cole ou solte imagens · F: tela cheia</span>
       <span class="spacer"></span>
       <button class="icon-btn" data-zoom="-1" title="Diminuir zoom">−</button>
-      <span class="zoom-label"></span>
+      <button class="btn zoom-label" title="Enquadrar tudo"></button>
       <button class="icon-btn" data-zoom="1" title="Aumentar zoom">+</button>
+      <button class="icon-btn" data-act="full" title="Tela cheia (F)">⛶</button>
     </div>
-    <div class="mural"><div class="sizer"><div class="canvas"></div></div></div>`;
+    <div class="mural"><div class="canvas"></div></div>`;
 
   const mural = $('.mural', el);
-  const sizer = $('.sizer', el);
   const canvas = $('.canvas', el);
 
-  const applyZoom = () => {
-    canvas.style.transform = `scale(${ui.zoom})`;
-    sizer.style.width = `${4000 * ui.zoom}px`;
-    sizer.style.height = `${3000 * ui.zoom}px`;
-    $('.zoom-label', el).textContent = `${Math.round(ui.zoom * 100)}%`;
+  // Câmera do mapa: deslocamento (x, y) em pixels de tela e zoom. Fica guardada por jogo.
+  const cam = ui.cams[g.id] ??= { x: 40, y: 40, zoom: 1, fitted: false };
+  const MIN_ZOOM = 0.1;
+  const MAX_ZOOM = 3;
+
+  const applyCam = () => {
+    canvas.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.zoom})`;
+    mural.style.backgroundSize = `${22 * cam.zoom}px ${22 * cam.zoom}px`;
+    mural.style.backgroundPosition = `${cam.x}px ${cam.y}px`;
+    $('.zoom-label', el).textContent = `${Math.round(cam.zoom * 100)}%`;
   };
-  applyZoom();
-  $$('[data-zoom]', el).forEach((b) => b.addEventListener('click', () => {
-    ui.zoom = Math.min(2, Math.max(0.3, Math.round((ui.zoom + Number(b.dataset.zoom) * 0.1) * 10) / 10));
-    applyZoom();
-  }));
+  // Zoom mantendo fixo o ponto do mapa que está sob (clientX, clientY).
+  const zoomAt = (clientX, clientY, zoom) => {
+    const r = mural.getBoundingClientRect();
+    const px = clientX - r.left;
+    const py = clientY - r.top;
+    const wx = (px - cam.x) / cam.zoom;
+    const wy = (py - cam.y) / cam.zoom;
+    cam.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+    cam.x = px - wx * cam.zoom;
+    cam.y = py - wy * cam.zoom;
+    applyCam();
+  };
+  const zoomCenter = (factor) => {
+    const r = mural.getBoundingClientRect();
+    zoomAt(r.left + r.width / 2, r.top + r.height / 2, cam.zoom * factor);
+  };
+  // Enquadra todos os itens na tela (ou volta à origem se o mapa estiver vazio).
+  const fitView = () => {
+    const nodes = $$('.bitem', canvas);
+    if (!nodes.length) {
+      Object.assign(cam, { x: 40, y: 40, zoom: 1 });
+      return applyCam();
+    }
+    const box = nodes.reduce((b, n) => ({
+      x1: Math.min(b.x1, n.offsetLeft), y1: Math.min(b.y1, n.offsetTop),
+      x2: Math.max(b.x2, n.offsetLeft + n.offsetWidth), y2: Math.max(b.y2, n.offsetTop + n.offsetHeight),
+    }), { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity });
+    const pad = 40;
+    const zoom = Math.min(1, (mural.clientWidth - pad * 2) / (box.x2 - box.x1), (mural.clientHeight - pad * 2) / (box.y2 - box.y1));
+    cam.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+    cam.x = (mural.clientWidth - (box.x2 - box.x1) * cam.zoom) / 2 - box.x1 * cam.zoom;
+    cam.y = (mural.clientHeight - (box.y2 - box.y1) * cam.zoom) / 2 - box.y1 * cam.zoom;
+    applyCam();
+  };
+
+  $$('[data-zoom]', el).forEach((b) => b.addEventListener('click', () => zoomCenter(Number(b.dataset.zoom) > 0 ? 1.2 : 1 / 1.2)));
+  $('.zoom-label', el).addEventListener('click', fitView);
+  $('[data-act=full]', el).addEventListener('click', () => setMuralFull(!document.body.classList.contains('mural-full')));
+  mural.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const delta = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY; // Firefox manda em linhas
+    zoomAt(e.clientX, e.clientY, cam.zoom * Math.exp(-delta * 0.0015));
+  }, { passive: false });
 
   const toCanvas = (clientX, clientY) => {
-    const r = canvas.getBoundingClientRect();
-    return { x: (clientX - r.left) / ui.zoom, y: (clientY - r.top) / ui.zoom };
+    const r = mural.getBoundingClientRect();
+    return { x: (clientX - r.left - cam.x) / cam.zoom, y: (clientY - r.top - cam.y) / cam.zoom };
   };
   const viewCenter = () => {
     const r = mural.getBoundingClientRect();
     const p = toCanvas(r.left + r.width / 2, r.top + r.height / 2);
     return { x: Math.round(p.x - 110), y: Math.round(p.y - 60) };
   };
+  // Clique no "fundo" do mapa (fora de qualquer item).
+  const isBackground = (target) => target === mural || target === canvas || target.classList.contains('mural-hint');
 
   const hint = () => {
-    $('.mural-hint', canvas)?.remove();
-    if (!items.length) canvas.append(html('<div class="mural-hint">Mural vazio<br>Cole imagens de referência ou dê um clique duplo para escrever</div>'));
+    $('.mural-hint', mural)?.remove();
+    if (!items.length) mural.append(html('<div class="mural-hint">Mural vazio<br>Cole imagens de referência ou dê um clique duplo para escrever</div>'));
   };
 
   // Barra flutuante do item selecionado.
@@ -1032,16 +1200,16 @@ async function renderMural(el, g, rerenderGame) {
       node.classList.add('moving');
 
       const onMove = (ev) => {
-        const dx = (ev.clientX - start.px) / ui.zoom;
-        const dy = (ev.clientY - start.py) / ui.zoom;
+        const dx = (ev.clientX - start.px) / cam.zoom;
+        const dy = (ev.clientY - start.py) / cam.zoom;
         if (!moved && Math.abs(dx) + Math.abs(dy) < 3) return;
         moved = true;
         if (resizing) {
           it.w = Math.max(100, Math.round(start.w + dx));
           node.style.width = `${it.w}px`;
         } else {
-          it.x = Math.max(0, Math.round(start.x + dx));
-          it.y = Math.max(0, Math.round(start.y + dy));
+          it.x = Math.round(start.x + dx);
+          it.y = Math.round(start.y + dy);
           node.style.left = `${it.x}px`;
           node.style.top = `${it.y}px`;
           drawBar();
@@ -1067,6 +1235,13 @@ async function renderMural(el, g, rerenderGame) {
   items.forEach((it) => canvas.append(itemEl(it)));
   canvas.append(bar);
   hint();
+  applyCam();
+  // Na primeira visita, enquadra tudo depois que as imagens têm tamanho.
+  if (!cam.fitted) {
+    cam.fitted = true;
+    const imgs = $$('img', canvas).map((i) => i.decode().catch(() => {}));
+    Promise.race([Promise.all(imgs), new Promise((r) => setTimeout(r, 1500))]).then(() => canvas.isConnected && fitView());
+  }
 
   const addNote = async (pos, edit = true) => {
     const it = await attempt(() => api('POST', `/api/games/${g.id}/board`, { ...pos, text: '' }));
@@ -1098,16 +1273,63 @@ async function renderMural(el, g, rerenderGame) {
     hint();
   };
 
-  canvas.addEventListener('pointerdown', (e) => {
-    if (e.target === canvas || e.target.classList.contains('mural-hint')) select(null);
+  mural.addEventListener('pointerdown', (e) => {
+    if (e.button === 0 && isBackground(e.target)) select(null);
   });
-  canvas.addEventListener('dblclick', (e) => {
-    if (e.target !== canvas) return;
+
+  // Segurar o botão direito (ou o do meio) e arrastar move o mapa com a mãozinha.
+  // Um clique direito sem arrastar continua abrindo o menu.
+  let pan = null;
+  let suppressMenu = false;
+  mural.addEventListener('pointerdown', (e) => {
+    if (e.button !== 2 && e.button !== 1) return;
+    if (e.button === 1) e.preventDefault(); // evita o autoscroll do botão do meio
+    pan = { x: e.clientX, y: e.clientY, camX: cam.x, camY: cam.y, moved: false, id: e.pointerId };
+    suppressMenu = false;
+    mural.classList.add('pan-ready');
+  });
+  mural.addEventListener('pointermove', (e) => {
+    if (!pan || e.pointerId !== pan.id) return;
+    const dx = e.clientX - pan.x;
+    const dy = e.clientY - pan.y;
+    if (!pan.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+    if (!pan.moved) {
+      pan.moved = true;
+      // Só captura ao começar a arrastar, para o clique direito parado ainda chegar ao item.
+      try { mural.setPointerCapture(e.pointerId); } catch { /* ponteiro já liberado */ }
+      closeMenu(); // em sistemas que abrem o menu ao apertar, fecha ao começar a arrastar
+      mural.classList.add('panning');
+    }
+    cam.x = pan.camX + dx;
+    cam.y = pan.camY + dy;
+    applyCam();
+  });
+  const endPan = (e) => {
+    if (!pan || e.pointerId !== pan.id) return;
+    suppressMenu = pan.moved;
+    pan = null;
+    mural.classList.remove('pan-ready', 'panning');
+    // No Windows o menu de contexto chega depois de soltar; libera logo em seguida.
+    setTimeout(() => (suppressMenu = false), 50);
+  };
+  mural.addEventListener('pointerup', endPan);
+  mural.addEventListener('pointercancel', endPan);
+  mural.addEventListener('contextmenu', (e) => {
+    if (suppressMenu || pan?.moved) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  mural.addEventListener('auxclick', (e) => {
+    if (e.button === 1) e.preventDefault();
+  });
+  mural.addEventListener('dblclick', (e) => {
+    if (!isBackground(e.target)) return;
     const p = toCanvas(e.clientX, e.clientY);
     addNote({ x: Math.round(p.x - 20), y: Math.round(p.y - 20) });
   });
-  canvas.addEventListener('contextmenu', (e) => {
-    if (e.target !== canvas && !e.target.classList.contains('mural-hint')) return;
+  mural.addEventListener('contextmenu', (e) => {
+    if (!isBackground(e.target)) return;
     e.preventDefault();
     const p = toCanvas(e.clientX, e.clientY);
     const pos = { x: Math.round(p.x), y: Math.round(p.y) };
@@ -1155,9 +1377,11 @@ async function renderMural(el, g, rerenderGame) {
 
   document.addEventListener('keydown', function onKey(e) {
     if (!canvas.isConnected) return document.removeEventListener('keydown', onKey);
-    if (!selected || isTyping() || layer.childElementCount) return;
-    if (e.key === 'Delete' || e.key === 'Backspace') removeItem(selected);
-    if (e.key === 'Escape') select(null);
+    if (isTyping() || layer.childElementCount || e.ctrlKey || e.metaKey || e.altKey) return;
+    const full = document.body.classList.contains('mural-full');
+    if (e.key === 'f' || e.key === 'F') return setMuralFull(!full);
+    if (e.key === 'Escape') return selected ? select(null) : setMuralFull(false);
+    if (selected && (e.key === 'Delete' || e.key === 'Backspace')) removeItem(selected);
   });
 }
 
@@ -1393,6 +1617,77 @@ async function openCharacter(id, onClose, { focusName = false } = {}) {
   }
 }
 
+// --- Bloco de notas ----------------------------------------------------
+
+// Ideias avulsas: escreve rápido, edita no lugar, manda para o kanban quando amadurecer.
+async function renderIdeas(el, g) {
+  const ideas = await attempt(() => api('GET', `/api/games/${g.id}/ideas`));
+  if (!ideas) return;
+  const reload = () => renderIdeas(el, g);
+
+  el.innerHTML = `
+    <div class="ideas">
+      <form class="idea-capture" id="capture">
+        <textarea class="bare" rows="1" placeholder="Jogue uma ideia aqui… (Enter salva, Shift+Enter quebra a linha)"></textarea>
+      </form>
+      <div class="idea-count faint">${ideas.length ? `${ideas.length} ideia${ideas.length === 1 ? '' : 's'} · clique para editar · clique direito para mais opções` : ''}</div>
+      <div class="idea-list">
+        ${ideas.map((i) => `
+          <div class="idea" data-id="${i.id}">
+            <div class="idea-body">${esc(i.body)}</div>
+            <div class="idea-foot"><span>${timeAgo(i.created_at)}</span><span class="spacer"></span><button class="icon-btn more" title="Opções" aria-label="Opções da ideia">⋯</button></div>
+          </div>`).join('') || '<p class="empty-ideas faint">Nada por aqui ainda. Anote qualquer coisa que surgir: uma mecânica, um nome, uma cena, um bug para lembrar.</p>'}
+      </div>
+    </div>`;
+
+  const form = $('#capture', el);
+  const ta = $('textarea', form);
+  autosize(ta);
+  ta.focus();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!ta.value.trim()) return;
+    if (await attempt(() => api('POST', `/api/games/${g.id}/ideas`, { body: ta.value }))) reload();
+  });
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  });
+
+  $$('.idea', el).forEach((row) => {
+    const idea = ideas.find((i) => i.id === Number(row.dataset.id));
+    const body = $('.idea-body', row);
+    inlineEdit(body, async (text) => {
+      if (!text) {
+        body.textContent = idea.body;
+        return;
+      }
+      const saved = await attempt(() => api('PATCH', `/api/ideas/${idea.id}`, { body: text }));
+      if (saved) Object.assign(idea, saved);
+    }, { multiline: true });
+    const remove = async () => {
+      if (!(await confirmDialog('Excluir esta ideia?', { detail: '' }))) return;
+      await attempt(() => api('DELETE', `/api/ideas/${idea.id}`));
+      reload();
+    };
+    const toKanban = async () => {
+      const r = await attempt(() => api('POST', `/api/ideas/${idea.id}/kanban`));
+      if (!r) return;
+      toast(`Virou card em "${r.column}"`);
+      reload();
+    };
+    withMenu(row, () => [
+      { label: '✎ Editar', onClick: () => body.focus() },
+      { label: '▦ Mandar para o kanban', onClick: toKanban },
+      { label: '⧉ Copiar texto', onClick: () => navigator.clipboard.writeText(idea.body).then(() => toast('Copiado')) },
+      'sep',
+      { label: '🗑 Excluir ideia', danger: true, onClick: remove },
+    ], $('.more', row));
+  });
+}
+
 // --- Visão geral -------------------------------------------------------
 
 async function renderOverview(el, g) {
@@ -1404,6 +1699,7 @@ async function renderOverview(el, g) {
         <a class="stat" href="#/jogo/${g.id}/kanban"><b>${g.card_count}</b><span>cards no kanban</span></a>
         <a class="stat" href="#/jogo/${g.id}/mural"><b>${g.board_count}</b><span>itens no mural</span></a>
         <a class="stat" href="#/jogo/${g.id}/personagens"><b>${g.character_count}</b><span>personagens</span></a>
+        <a class="stat" href="#/jogo/${g.id}/notas"><b>${g.idea_count}</b><span>ideias no bloco</span></a>
         <div class="stat"><b>${notes.length}</b><span>entradas no diário</span></div>
       </div>
 

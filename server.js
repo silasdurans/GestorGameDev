@@ -103,7 +103,8 @@ const GAME_SUMMARY = `
     (SELECT COUNT(*) FROM cards WHERE game_id = g.id) AS card_count,
     (SELECT COUNT(*) FROM board_items WHERE game_id = g.id) AS board_count,
     (SELECT COUNT(*) FROM notes WHERE game_id = g.id) AS note_count,
-    (SELECT COUNT(*) FROM characters WHERE game_id = g.id) AS character_count
+    (SELECT COUNT(*) FROM characters WHERE game_id = g.id) AS character_count,
+    (SELECT COUNT(*) FROM ideas WHERE game_id = g.id) AS idea_count
   FROM games g`;
 
 function gameSummary(id) {
@@ -140,8 +141,8 @@ app.patch('/api/games/:id', h((req) => {
   const b = req.body;
   let cover = g.cover;
   if (b.cover !== undefined) {
-    // Capa só pode ser uma imagem que já está no mural deste jogo (ou nenhuma).
-    if (b.cover && !one("SELECT 1 FROM board_items WHERE game_id = ? AND filename = ?", g.id, b.cover)) fail(400, 'Imagem inválida');
+    // Capa só pode ser uma imagem que já está no mural deste jogo (ou nenhuma). Enviar uma nova: POST /cover.
+    if (b.cover && b.cover !== g.cover && !one("SELECT 1 FROM board_items WHERE game_id = ? AND filename = ?", g.id, b.cover)) fail(400, 'Imagem inválida');
     cover = b.cover || null;
   }
   run(`UPDATE games SET name = ?, genre = ?, description = ?, status = ?, icon = ?, cover = ?, updated_at = datetime('now') WHERE id = ?`,
@@ -154,6 +155,14 @@ app.patch('/api/games/:id', h((req) => {
     g.id,
   );
   if (cover !== g.cover) removeIfUnused(g.cover);
+  return gameSummary(g.id);
+}));
+
+app.post('/api/games/:id/cover', upload.single('file'), h((req) => {
+  const g = find('games', req.params.id, 'Jogo');
+  if (!req.file) fail(400, 'Envie uma imagem (PNG, JPG, GIF, WebP)');
+  run("UPDATE games SET cover = ?, updated_at = datetime('now') WHERE id = ?", req.file.filename, g.id);
+  removeIfUnused(g.cover);
   return gameSummary(g.id);
 }));
 
@@ -420,6 +429,112 @@ app.delete('/api/characters/:id', h((req) => {
     removeIfUnused(c.photo);
     removeIfUnused(c.model);
     touch(c.game_id);
+  }
+  return { ok: true };
+}));
+
+// --- Links -------------------------------------------------------------
+
+// Só http(s); sem esquema, assume https.
+function cleanUrl(v) {
+  let raw = str(v).trim();
+  if (raw && !/^[a-z][a-z0-9+.-]*:/i.test(raw)) raw = `https://${raw}`;
+  let url;
+  try { url = new URL(raw); } catch { fail(400, 'Link inválido'); }
+  if (!['http:', 'https:'].includes(url.protocol)) fail(400, 'Use um link http ou https');
+  return url.href;
+}
+
+app.get('/api/games/:id/links', h((req) => {
+  const g = find('games', req.params.id, 'Jogo');
+  return all('SELECT * FROM links WHERE game_id = ? ORDER BY position, id', g.id);
+}));
+
+app.post('/api/games/:id/links', h((req, res) => {
+  const g = find('games', req.params.id, 'Jogo');
+  const url = cleanUrl(req.body.url);
+  const { n } = one('SELECT COUNT(*) AS n FROM links WHERE game_id = ?', g.id);
+  const { lastInsertRowid } = run('INSERT INTO links (game_id, title, url, position) VALUES (?, ?, ?, ?)', g.id, str(req.body.title).trim().slice(0, 120), url, n);
+  touch(g.id);
+  res.status(201);
+  return find('links', lastInsertRowid, 'Link');
+}));
+
+app.patch('/api/links/:id', h((req) => {
+  const l = find('links', req.params.id, 'Link');
+  run('UPDATE links SET title = ?, url = ? WHERE id = ?',
+    req.body.title !== undefined ? str(req.body.title).trim().slice(0, 120) : l.title,
+    req.body.url !== undefined ? cleanUrl(req.body.url) : l.url,
+    l.id,
+  );
+  if (req.body.position !== undefined) placeAt('links', 'game_id', l.game_id, l.id, req.body.position);
+  touch(l.game_id);
+  return find('links', l.id, 'Link');
+}));
+
+app.delete('/api/links/:id', h((req) => {
+  const l = one('SELECT * FROM links WHERE id = ?', req.params.id);
+  if (l) {
+    run('DELETE FROM links WHERE id = ?', l.id);
+    touch(l.game_id);
+  }
+  return { ok: true };
+}));
+
+// --- Bloco de notas (ideias avulsas) -------------------------------------
+
+app.get('/api/games/:id/ideas', h((req) => {
+  const g = find('games', req.params.id, 'Jogo');
+  return all('SELECT * FROM ideas WHERE game_id = ? ORDER BY created_at DESC, id DESC', g.id);
+}));
+
+app.post('/api/games/:id/ideas', h((req, res) => {
+  const g = find('games', req.params.id, 'Jogo');
+  const body = str(req.body.body).trim();
+  if (!body) fail(400, 'Ideia vazia');
+  const { lastInsertRowid } = run('INSERT INTO ideas (game_id, body) VALUES (?, ?)', g.id, body);
+  touch(g.id);
+  res.status(201);
+  return find('ideas', lastInsertRowid, 'Ideia');
+}));
+
+app.patch('/api/ideas/:id', h((req) => {
+  const idea = find('ideas', req.params.id, 'Ideia');
+  const body = str(req.body.body, idea.body).trim();
+  if (!body) fail(400, 'Ideia vazia');
+  run("UPDATE ideas SET body = ?, updated_at = datetime('now') WHERE id = ?", body, idea.id);
+  touch(idea.game_id);
+  return find('ideas', idea.id, 'Ideia');
+}));
+
+// Vira um card (etiqueta "ideia") na primeira coluna do kanban e sai do bloco de notas.
+app.post('/api/ideas/:id/kanban', h((req, res) => {
+  const idea = find('ideas', req.params.id, 'Ideia');
+  const col = one('SELECT * FROM columns WHERE game_id = ? ORDER BY position, id LIMIT 1', idea.game_id);
+  if (!col) fail(400, 'O kanban não tem colunas');
+  const [first, ...rest] = idea.body.split('\n');
+  const title = first.trim().slice(0, 200) || 'Ideia';
+  const description = [first.trim().length > 200 ? first.trim() : '', ...rest].join('\n').trim();
+  const { n } = one('SELECT COUNT(*) AS n FROM cards WHERE column_id = ?', col.id);
+  db.exec('BEGIN');
+  try {
+    run("INSERT INTO cards (game_id, column_id, title, description, label, position) VALUES (?, ?, ?, ?, 'ideia', ?)", idea.game_id, col.id, title, description, n);
+    run('DELETE FROM ideas WHERE id = ?', idea.id);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  touch(idea.game_id);
+  res.status(201);
+  return { column: col.title };
+}));
+
+app.delete('/api/ideas/:id', h((req) => {
+  const idea = one('SELECT * FROM ideas WHERE id = ?', req.params.id);
+  if (idea) {
+    run('DELETE FROM ideas WHERE id = ?', idea.id);
+    touch(idea.game_id);
   }
   return { ok: true };
 }));

@@ -3,11 +3,13 @@
 Plataforma interna e simples para acompanhar o desenvolvimento dos jogos, com visual inspirado no Notion (tema claro, escuro ou do sistema).
 
 - **Início**: galeria com os jogos como pastas (capa, ícone, etapa, gênero). Filtro por etapa e busca. A sidebar lista todos os jogos.
-- **Dentro de cada jogo**, como uma página do Notion: ícone, capa, título e propriedades (etapa, gênero), com quatro visões:
+- **Dentro de cada jogo**, como uma página do Notion: ícone (seletor com todos os emojis e busca em português), capa (envie uma imagem ou use uma do mural), título e propriedades (etapa, gênero, links), com cinco visões:
   - **Kanban** (estilo Trello): colunas editáveis (renomear, criar, excluir, arrastar), cards arrastáveis entre colunas, com etiqueta (ideia, tarefa, bug, arte, áudio, design), descrição e comentários.
-  - **Mural** (estilo Milanote): canvas livre com notas coloridas e imagens de referência. Clique duplo cria uma nota, Ctrl+V cola imagens ou texto, arraste arquivos para soltar. Arraste para mover, puxe o canto para redimensionar, zoom de 30% a 200%. Qualquer imagem pode virar a capa do jogo.
+  - **Mural** (estilo Milanote): canvas livre com notas coloridas e imagens de referência. Clique duplo cria uma nota, Ctrl+V cola imagens ou texto, arraste arquivos para soltar. É um mapa dinâmico, sem barras de rolagem: a roda do mouse dá zoom (10% a 300%) no ponto do cursor, segurar o botão direito (ou o do meio) e arrastar move o mapa, clicar na porcentagem enquadra tudo e o botão ⛶ (ou a tecla F) deixa o mural em tela cheia (Esc sai). Arraste os itens para mover, puxe o canto para redimensionar. Qualquer imagem pode virar a capa do jogo.
   - **Personagens**: ficha de cada personagem com foto, modelo 3D (.glb, .gltf, .fbx, .obj, .blend…), papel (jogável, gigante, ameaça, inimigo, NPC), etapa da arte (conceito → no jogo), descrição e atributos livres. Modelos .glb e .gltf aparecem em 3D, giráveis, direto na ficha.
+  - **Bloco de notas**: ideias avulsas para lembrar depois. Escreva e aperte Enter; clique para editar; pelo menu, a ideia vira um card na primeira coluna do kanban.
   - **Visão geral**: resumo, pitch e diário de desenvolvimento.
+- **Links do jogo** (itch.io, GitHub, Steam, Drive, trailer…): aparecem como chips no topo da página e abrem em nova aba.
 - **Excluir e outras opções**: clique direito (ou o botão ⋯ que aparece ao passar o mouse) em jogos, cards, colunas, itens do mural, personagens, comentários e entradas do diário. Toda exclusão pede confirmação, e os arquivos que ficam sem uso são apagados do disco.
 
 ## Importando um projeto Godot: The Great Swamp
