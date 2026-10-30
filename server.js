@@ -13,22 +13,31 @@ const LABELS = ['', 'ideia', 'tarefa', 'bug', 'arte', 'audio', 'design'];
 const NOTE_COLORS = ['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
 const DEFAULT_COLUMNS = ['Ideias', 'A fazer', 'Fazendo', 'Feito'];
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif'];
+const ROLES = ['', 'jogavel', 'gigante', 'ameaca', 'inimigo', 'npc'];
+const STAGES = ['conceito', 'modelado', 'rigado', 'animado', 'no_jogo'];
+const MODEL_EXTS = ['.glb', '.gltf', '.fbx', '.obj', '.blend', '.vrm', '.dae', '.stl'];
 
 const app = express();
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d' }));
 
+const storage = multer.diskStorage({
+  destination: UPLOAD_DIR,
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase().slice(0, 8);
+    cb(null, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`);
+  },
+});
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: UPLOAD_DIR,
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname).toLowerCase().slice(0, 8);
-      cb(null, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`);
-    },
-  }),
+  storage,
   limits: { fileSize: 25 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => cb(null, IMAGE_TYPES.includes(file.mimetype)),
+});
+const uploadModel = multer({
+  storage,
+  limits: { fileSize: 300 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => cb(null, MODEL_EXTS.includes(path.extname(file.originalname).toLowerCase())),
 });
 
 // Wrap handlers so thrown errors become JSON responses.
@@ -67,10 +76,12 @@ function removeFile(filename) {
   if (filename) fs.rm(path.join(UPLOAD_DIR, path.basename(filename)), { force: true }, () => {});
 }
 
-// Apaga o arquivo só se nenhum jogo/mural ainda apontar para ele.
+// Apaga o arquivo só se nenhum jogo, mural ou personagem ainda apontar para ele.
 function removeIfUnused(filename) {
   if (!filename) return;
-  const used = one('SELECT 1 FROM games WHERE cover = ?', filename) || one('SELECT 1 FROM board_items WHERE filename = ?', filename);
+  const used = one('SELECT 1 FROM games WHERE cover = ?', filename)
+    || one('SELECT 1 FROM board_items WHERE filename = ?', filename)
+    || one('SELECT 1 FROM characters WHERE photo = ? OR model = ?', filename, filename);
   if (!used) removeFile(filename);
 }
 
@@ -91,7 +102,8 @@ const GAME_SUMMARY = `
   SELECT g.*,
     (SELECT COUNT(*) FROM cards WHERE game_id = g.id) AS card_count,
     (SELECT COUNT(*) FROM board_items WHERE game_id = g.id) AS board_count,
-    (SELECT COUNT(*) FROM notes WHERE game_id = g.id) AS note_count
+    (SELECT COUNT(*) FROM notes WHERE game_id = g.id) AS note_count,
+    (SELECT COUNT(*) FROM characters WHERE game_id = g.id) AS character_count
   FROM games g`;
 
 function gameSummary(id) {
@@ -147,7 +159,10 @@ app.patch('/api/games/:id', h((req) => {
 
 app.delete('/api/games/:id', h((req) => {
   const g = find('games', req.params.id, 'Jogo');
-  const files = all('SELECT filename FROM board_items WHERE game_id = ? AND filename IS NOT NULL', g.id).map((r) => r.filename);
+  const files = [
+    ...all('SELECT filename FROM board_items WHERE game_id = ? AND filename IS NOT NULL', g.id).map((r) => r.filename),
+    ...all('SELECT photo, model FROM characters WHERE game_id = ?', g.id).flatMap((r) => [r.photo, r.model]),
+  ];
   run('DELETE FROM games WHERE id = ?', g.id);
   [g.cover, ...files].forEach(removeIfUnused);
   return { ok: true };
@@ -323,6 +338,92 @@ app.delete('/api/board/:id', h((req) => {
   return { ok: true };
 }));
 
+// --- Personagens -------------------------------------------------------
+
+function parseAttributes(list) {
+  if (!Array.isArray(list)) return '[]';
+  const clean = list
+    .map((a) => ({ key: str(a?.key).trim().slice(0, 80), value: str(a?.value).slice(0, 2000) }))
+    .filter((a) => a.key || a.value);
+  return JSON.stringify(clean);
+}
+
+function character(id) {
+  const c = find('characters', id, 'Personagem');
+  return { ...c, attributes: JSON.parse(c.attributes || '[]') };
+}
+
+app.get('/api/games/:id/characters', h((req) => {
+  const g = find('games', req.params.id, 'Jogo');
+  return all('SELECT * FROM characters WHERE game_id = ? ORDER BY position, id', g.id)
+    .map((c) => ({ ...c, attributes: JSON.parse(c.attributes || '[]') }));
+}));
+
+app.post('/api/games/:id/characters', h((req, res) => {
+  const g = find('games', req.params.id, 'Jogo');
+  const name = str(req.body.name).trim() || 'Sem nome';
+  const { n } = one('SELECT COUNT(*) AS n FROM characters WHERE game_id = ?', g.id);
+  const { lastInsertRowid } = run('INSERT INTO characters (game_id, name, role, position) VALUES (?, ?, ?, ?)',
+    g.id, name, ROLES.includes(req.body.role) ? req.body.role : '', n);
+  touch(g.id);
+  res.status(201);
+  return character(lastInsertRowid);
+}));
+
+app.get('/api/characters/:id', h((req) => character(req.params.id)));
+
+app.patch('/api/characters/:id', h((req) => {
+  const c = find('characters', req.params.id, 'Personagem');
+  const b = req.body;
+  run(`UPDATE characters SET name = ?, role = ?, stage = ?, description = ?, attributes = ?, updated_at = datetime('now') WHERE id = ?`,
+    str(b.name, c.name).trim() || c.name,
+    ROLES.includes(b.role) ? b.role : c.role,
+    STAGES.includes(b.stage) ? b.stage : c.stage,
+    str(b.description, c.description),
+    b.attributes !== undefined ? parseAttributes(b.attributes) : c.attributes,
+    c.id,
+  );
+  touch(c.game_id);
+  return character(c.id);
+}));
+
+// Troca um arquivo (foto ou modelo) do personagem e apaga o antigo.
+function setCharacterFile(c, field, filename, originalName) {
+  const old = c[field];
+  if (field === 'model') run("UPDATE characters SET model = ?, model_name = ?, updated_at = datetime('now') WHERE id = ?", filename, originalName || '', c.id);
+  else run("UPDATE characters SET photo = ?, updated_at = datetime('now') WHERE id = ?", filename, c.id);
+  removeIfUnused(old);
+  touch(c.game_id);
+  return character(c.id);
+}
+
+app.post('/api/characters/:id/photo', upload.single('file'), h((req) => {
+  const c = find('characters', req.params.id, 'Personagem');
+  if (!req.file) fail(400, 'Envie uma imagem (PNG, JPG, GIF, WebP)');
+  return setCharacterFile(c, 'photo', req.file.filename);
+}));
+
+app.delete('/api/characters/:id/photo', h((req) => setCharacterFile(find('characters', req.params.id, 'Personagem'), 'photo', null)));
+
+app.post('/api/characters/:id/model', uploadModel.single('file'), h((req) => {
+  const c = find('characters', req.params.id, 'Personagem');
+  if (!req.file) fail(400, `Formato não suportado. Use: ${MODEL_EXTS.join(', ')}`);
+  return setCharacterFile(c, 'model', req.file.filename, req.file.originalname);
+}));
+
+app.delete('/api/characters/:id/model', h((req) => setCharacterFile(find('characters', req.params.id, 'Personagem'), 'model', null)));
+
+app.delete('/api/characters/:id', h((req) => {
+  const c = one('SELECT * FROM characters WHERE id = ?', req.params.id);
+  if (c) {
+    run('DELETE FROM characters WHERE id = ?', c.id);
+    removeIfUnused(c.photo);
+    removeIfUnused(c.model);
+    touch(c.game_id);
+  }
+  return { ok: true };
+}));
+
 // --- Diário ------------------------------------------------------------
 
 app.get('/api/games/:id/notes', h((req) => {
@@ -351,5 +452,5 @@ app.use((err, req, res, _next) => {
 });
 
 app.listen(PORT, HOST, () => {
-  console.log(`Gestor GameDev rodando em http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
+  console.log(`GameDev+ rodando em http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
 });

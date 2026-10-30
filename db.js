@@ -65,6 +65,23 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  -- Personagens: foto, modelo 3D e ficha.
+  CREATE TABLE IF NOT EXISTS characters (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id     INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    role        TEXT NOT NULL DEFAULT '',          -- jogavel | gigante | ameaca | inimigo | npc | ''
+    stage       TEXT NOT NULL DEFAULT 'conceito',  -- conceito | modelado | rigado | animado | no_jogo
+    description TEXT NOT NULL DEFAULT '',
+    attributes  TEXT NOT NULL DEFAULT '[]',        -- JSON: [{ "key": "...", "value": "..." }]
+    photo       TEXT,                              -- arquivo em uploads/
+    model       TEXT,                              -- arquivo em uploads/
+    model_name  TEXT NOT NULL DEFAULT '',          -- nome original do modelo
+    position    INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
   -- Diário do jogo.
   CREATE TABLE IF NOT EXISTS notes (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,

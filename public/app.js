@@ -9,9 +9,12 @@ const STATUS = {
   pausado: 'Pausado',
 };
 const LABELS = { '': 'Sem etiqueta', ideia: 'Ideia', tarefa: 'Tarefa', bug: 'Bug', arte: 'Arte', audio: 'Áudio', design: 'Design' };
+const ROLES = { '': 'Sem papel', jogavel: 'Jogável', gigante: 'Gigante', ameaca: 'Ameaça', inimigo: 'Inimigo', npc: 'NPC' };
+const STAGES = { conceito: 'Conceito', modelado: 'Modelado', rigado: 'Rigado', animado: 'Animado', no_jogo: 'No jogo' };
 const NOTE_COLORS = ['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
-const EMOJIS = '🎮 🕹️ 👾 🎲 🃏 ♟️ 🧩 🗡️ 🛡️ 🏹 🔮 🧙 🐉 👻 💀 🤖 🚀 🛸 🌌 🪐 🏎️ ⚽ 🏰 🌲 🌊 🔥 ⚡ ❄️ 🌙 ☀️ 🍄 🐱 🦊 🐸 🐙 💎 🪙 🗺️ 🧪 🎵 🎨 💡 📦 ⭐ ❤️ 🏝️ 🧟 🦖'.split(' ');
-const VIEWS = { kanban: '▦ Kanban', mural: '◫ Mural', geral: '≡ Visão geral' };
+const EMOJIS = '🎮 🕹️ 👾 🎲 🃏 ♟️ 🧩 🗡️ 🛡️ 🏹 🔮 🧙 🐉 👻 💀 🤖 🚀 🛸 🌌 🪐 🏎️ ⚽ 🏰 🌲 🌊 🔥 ⚡ ❄️ 🌙 ☀️ 🍄 🐱 🦊 🐸 🐙 🪰 🕷️ 💎 🗺️ 🧪 🎵 🎨 💡 📦 ⭐ ❤️ 🏝️ 🦖'.split(' ');
+const VIEWS = { kanban: '▦ Kanban', mural: '◫ Mural', personagens: '♟ Personagens', geral: '≡ Visão geral' };
+const VIEWABLE_MODELS = /\.(glb|gltf)$/i;
 
 const app = document.getElementById('app');
 const layer = document.getElementById('layer');
@@ -84,7 +87,10 @@ function autosize(el) {
 
 const statusTag = (s) => `<span class="tag dot s-${s}">${STATUS[s]}</span>`;
 const labelTag = (l) => (l ? `<span class="tag label-${l}">${LABELS[l]}</span>` : '');
+const roleTag = (r) => (r ? `<span class="tag role-${r}">${ROLES[r]}</span>` : '');
+const stageTag = (s) => `<span class="tag dot stage-${s}">${STAGES[s]}</span>`;
 const isTyping = () => document.activeElement?.matches('input, textarea, [contenteditable]:not([contenteditable=false])');
+const empty = '<span class="faint">Vazio</span>';
 
 // Texto editável inline que salva ao sair (Enter confirma, Esc cancela).
 function inlineEdit(el, onSave, { multiline = false } = {}) {
@@ -109,6 +115,16 @@ function inlineEdit(el, onSave, { multiline = false } = {}) {
   });
 }
 
+function pickFile(accept, multiple = false) {
+  return new Promise((resolve) => {
+    const input = html(`<input type="file" accept="${accept}" ${multiple ? 'multiple' : ''} hidden>`);
+    input.addEventListener('change', () => resolve([...input.files]));
+    document.body.append(input);
+    input.click();
+    setTimeout(() => input.remove(), 0);
+  });
+}
+
 // --- Tema --------------------------------------------------------------
 
 const THEMES = { system: '◐ Tema do sistema', light: '☀ Tema claro', dark: '☾ Tema escuro' };
@@ -127,7 +143,7 @@ $('#theme-btn').addEventListener('click', () => {
 });
 applyTheme(currentTheme());
 
-// --- Menus e modais ----------------------------------------------------
+// --- Menus, confirmação e modais ---------------------------------------
 
 let openMenuEl = null;
 function closeMenu() {
@@ -135,6 +151,7 @@ function closeMenu() {
   openMenuEl = null;
 }
 
+// Abre um menu ancorado num elemento ou na posição do mouse (evento de clique direito).
 // items: [{ label (html), onClick, danger, checked }] | 'sep'
 function menu(anchor, items, { head, content } = {}) {
   closeMenu();
@@ -147,14 +164,17 @@ function menu(anchor, items, { head, content } = {}) {
       continue;
     }
     const b = html(`<button class="menu-item ${it.danger ? 'danger' : ''}">${it.label}${it.checked ? '<span class="check">✓</span>' : ''}</button>`);
-    b.addEventListener('click', () => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
       closeMenu();
       it.onClick();
     });
     m.append(b);
   }
   document.body.append(m);
-  const r = anchor.getBoundingClientRect();
+  const r = anchor instanceof Element
+    ? anchor.getBoundingClientRect()
+    : { left: anchor.clientX, right: anchor.clientX, top: anchor.clientY, bottom: anchor.clientY };
   const left = Math.min(r.left, innerWidth - m.offsetWidth - 8);
   const top = r.bottom + m.offsetHeight + 4 > innerHeight ? r.top - m.offsetHeight - 4 : r.bottom + 4;
   m.style.left = `${Math.max(8, left)}px`;
@@ -165,6 +185,20 @@ function menu(anchor, items, { head, content } = {}) {
 document.addEventListener('pointerdown', (e) => {
   if (openMenuEl && !openMenuEl.contains(e.target)) closeMenu();
 }, true);
+
+// Liga clique direito e um botão "⋯" ao mesmo menu.
+function withMenu(el, buildItems, button) {
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    menu(e, buildItems());
+  });
+  button?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    menu(button, buildItems());
+  });
+}
 
 function emojiMenu(anchor, onPick) {
   const grid = html('<div class="emoji-grid"></div>');
@@ -186,19 +220,40 @@ function openModal(node, onClose) {
   const close = () => {
     if (!back.isConnected) return;
     // Garante que campos em edição salvem antes de fechar.
-    document.activeElement?.blur();
+    if (back.contains(document.activeElement)) document.activeElement.blur();
     back.remove();
     document.removeEventListener('keydown', onKey);
     onClose?.();
   };
   const onKey = (e) => {
-    if (e.key === 'Escape' && !openMenuEl && !isTyping()) close();
+    if (e.key === 'Escape' && !openMenuEl && !isTyping() && layer.lastElementChild === back) close();
   };
   back.addEventListener('pointerdown', (e) => {
     if (e.target === back) close();
   });
   document.addEventListener('keydown', onKey);
   return close;
+}
+
+function confirmDialog(message, { ok = 'Excluir', detail = 'Isso não pode ser desfeito.' } = {}) {
+  return new Promise((resolve) => {
+    const node = html(`
+      <div class="dialog confirm">
+        <h2>${esc(message)}</h2>
+        <p class="muted" style="margin:0">${esc(detail)}</p>
+        <div class="dialog-actions">
+          <button class="btn" data-v="0">Cancelar</button>
+          <button class="btn danger-fill" data-v="1">${esc(ok)}</button>
+        </div>
+      </div>`);
+    let answer = false;
+    const close = openModal(node, () => resolve(answer));
+    $$('button', node).forEach((b) => b.addEventListener('click', () => {
+      answer = b.dataset.v === '1';
+      close();
+    }));
+    $('[data-v="1"]', node).focus();
+  });
 }
 
 function lightbox(src) {
@@ -214,6 +269,32 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// --- Ações de jogo (usadas na sidebar, no início e na página) ----------
+
+async function deleteGame(g) {
+  if (!(await confirmDialog(`Excluir "${g.name}"?`, { detail: 'O kanban, o mural, os personagens e o diário deste jogo serão apagados. Isso não pode ser desfeito.' }))) return;
+  if (!(await attempt(() => api('DELETE', `/api/games/${g.id}`)))) return;
+  toast(`"${g.name}" excluído`);
+  const current = currentGameId();
+  if (current === g.id) location.hash = '#/';
+  else if (current === null) renderHome();
+  else {
+    await loadGames();
+    renderSidebar(current);
+  }
+}
+
+const gameMenuItems = (g) => [
+  { label: '↗ Abrir', onClick: () => (location.hash = `#/jogo/${g.id}`) },
+  ...Object.entries(VIEWS).filter(([k]) => k !== 'kanban').map(([k, v]) => ({
+    label: `&nbsp;&nbsp;&nbsp;&nbsp;${v}`, onClick: () => (location.hash = `#/jogo/${g.id}/${k}`),
+  })),
+  'sep',
+  { label: '🗑 Excluir jogo', danger: true, onClick: () => deleteGame(g) },
+];
+
+const currentGameId = () => Number(location.hash.match(/^#\/jogo\/(\d+)/)?.[1]) || null;
+
 // --- Sidebar -----------------------------------------------------------
 
 async function loadGames() {
@@ -225,10 +306,15 @@ function renderSidebar(activeId) {
   const list = $('#side-games');
   list.innerHTML = games.length
     ? games.map((g) => `
-        <a class="side-link ${g.id === activeId ? 'active' : ''}" href="#/jogo/${g.id}">
+        <a class="side-link ${g.id === activeId ? 'active' : ''}" href="#/jogo/${g.id}" data-id="${g.id}">
           <span class="side-icon">${esc(g.icon)}</span><span class="label">${esc(g.name)}</span>
+          <button class="icon-btn side-more" title="Opções" aria-label="Opções">⋯</button>
         </a>`).join('')
     : '<div class="side-empty">Nenhum jogo ainda</div>';
+  $$('.side-link[data-id]', list).forEach((a) => {
+    const g = games.find((x) => x.id === Number(a.dataset.id));
+    withMenu(a, () => gameMenuItems(g), $('.side-more', a));
+  });
   $('[data-nav=home]').classList.toggle('active', activeId === null);
 }
 
@@ -253,6 +339,7 @@ function route() {
   closeMenu();
   closeSidebar();
   layer.innerHTML = '';
+  $('#top-actions').innerHTML = '';
   const m = location.hash.match(/^#\/jogo\/(\d+)(?:\/(\w+))?/);
   if (m) renderGame(Number(m[1]), VIEWS[m[2]] ? m[2] : 'kanban');
   else renderHome();
@@ -265,12 +352,12 @@ async function renderHome() {
   await loadGames();
   renderSidebar(null);
   setCrumbs([{ href: '#/', label: 'Início' }]);
-  document.title = 'Gestor GameDev';
+  document.title = 'GameDev+';
 
   app.innerHTML = `
     <div class="page wide">
       <div class="page-title">Jogos</div>
-      <div class="page-sub">Todos os projetos do estúdio. Abra uma pasta para ver o kanban, o mural de referências e o diário.</div>
+      <div class="page-sub">Todos os projetos do estúdio. Abra uma pasta para ver o kanban, o mural, os personagens e o diário. Clique direito (ou ⋯) para mais opções.</div>
       <div class="toolbar">
         <button class="btn" id="filter-btn">${ui.statusFilter ? `Etapa: ${STATUS[ui.statusFilter]}` : 'Etapa: todas'} ▾</button>
         <span class="spacer"></span>
@@ -287,6 +374,10 @@ async function renderHome() {
       (!q || g.name.toLowerCase().includes(q) || g.genre.toLowerCase().includes(q)));
     $('#gallery').innerHTML = list.map(folderHtml).join('') + '<button class="folder new" id="new-folder">+ Novo jogo</button>';
     $('#new-folder').addEventListener('click', newGameDialog);
+    $$('#gallery .folder[data-id]').forEach((f) => {
+      const g = games.find((x) => x.id === Number(f.dataset.id));
+      withMenu(f, () => gameMenuItems(g), $('.more-btn', f));
+    });
   };
   draw();
 
@@ -314,13 +405,14 @@ function folderHtml(g) {
   else if (imgs.length) cover = `<div class="folder-cover"><img src="/uploads/${esc(imgs[0])}" alt="" loading="lazy"></div>`;
   else cover = `<div class="folder-cover"><span class="big-icon">${esc(g.icon)}</span></div>`;
   return `
-    <a class="folder" href="#/jogo/${g.id}">
+    <a class="folder" href="#/jogo/${g.id}" data-id="${g.id}">
       ${cover}
+      <button class="icon-btn more-btn" title="Opções" aria-label="Opções">⋯</button>
       <div class="folder-body">
         <div class="folder-name"><span>${esc(g.icon)}</span><span>${esc(g.name)}</span></div>
         <div class="folder-meta">${statusTag(g.status)}${g.genre ? `<span>${esc(g.genre)}</span>` : ''}</div>
         <div class="folder-meta faint">
-          <span>${g.card_count} cards</span>·<span>${g.board_count} no mural</span>·<span>${timeAgo(g.updated_at)}</span>
+          <span>${g.card_count} cards</span>·<span>${g.character_count} personagens</span>·<span>${timeAgo(g.updated_at)}</span>
         </div>
       </div>
     </a>`;
@@ -370,15 +462,25 @@ async function renderGame(id, view) {
     app.innerHTML = '<div class="page"><p class="empty">Jogo não encontrado.</p></div>';
     return;
   }
-  document.title = `${g.name} · Gestor GameDev`;
-  setCrumbs([{ href: '#/', label: 'Início' }, { href: `#/jogo/${g.id}`, label: `${esc(g.icon)} ${esc(g.name)}` }]);
+  document.title = `${g.name} · GameDev+`;
+  const crumbs = () => setCrumbs([{ href: '#/', label: 'Início' }, { href: `#/jogo/${g.id}`, label: `${esc(g.icon)} ${esc(g.name)}` }]);
+  crumbs();
+
+  const top = html('<button class="icon-btn" title="Opções do jogo" aria-label="Opções do jogo">⋯</button>');
+  $('#top-actions').replaceChildren(top);
+  top.addEventListener('click', () => menu(top, [
+    { label: '☺ Trocar ícone', onClick: () => emojiMenu(top, (em) => save({ icon: em }).then(() => ($('#g-icon').textContent = em))) },
+    ...(g.cover ? [{ label: '✕ Remover capa', onClick: () => save({ cover: null }).then(() => renderGame(id, view)) }] : []),
+    'sep',
+    { label: '🗑 Excluir jogo', danger: true, onClick: () => deleteGame(g) },
+  ]));
 
   const save = async (patch) => {
     const updated = await attempt(() => api('PATCH', `/api/games/${g.id}`, patch));
     if (updated) Object.assign(g, updated);
     await loadGames();
     renderSidebar(g.id);
-    setCrumbs([{ href: '#/', label: 'Início' }, { href: `#/jogo/${g.id}`, label: `${esc(g.icon)} ${esc(g.name)}` }]);
+    crumbs();
     return updated;
   };
 
@@ -407,7 +509,7 @@ async function renderGame(id, view) {
     $('#g-icon').textContent = em;
     await save({ icon: em });
   }));
-  inlineEdit($('#g-name'), (name) => (name ? save({ name }).then(() => (document.title = `${g.name} · Gestor GameDev`)) : ($('#g-name').textContent = g.name)));
+  inlineEdit($('#g-name'), (name) => (name ? save({ name }).then(() => (document.title = `${g.name} · GameDev+`)) : ($('#g-name').textContent = g.name)));
   $('#g-genre').addEventListener('change', (e) => save({ genre: e.target.value }));
   $('#g-status').addEventListener('click', (e) => {
     menu(e.currentTarget, Object.keys(STATUS).map((s) => ({
@@ -423,6 +525,7 @@ async function renderGame(id, view) {
   const rerender = () => renderGame(id, view);
   if (view === 'kanban') renderKanban(el, g);
   else if (view === 'mural') renderMural(el, g, rerender);
+  else if (view === 'personagens') renderCharacters(el, g);
   else renderOverview(el, g);
 }
 
@@ -434,6 +537,24 @@ async function renderKanban(el, g) {
   const cols = await attempt(() => api('GET', `/api/games/${g.id}/kanban`));
   if (!cols) return;
   const reload = () => renderKanban(el, g);
+
+  const cardMenu = (card) => [
+    { label: '↗ Abrir', onClick: () => openCard(card.id, cols, reload) },
+    'sep',
+    ...cols.filter((c) => c.id !== card.column_id).map((c) => ({
+      label: `→ Mover para ${esc(c.title)}`,
+      onClick: async () => {
+        await attempt(() => api('PATCH', `/api/cards/${card.id}`, { column_id: c.id }));
+        reload();
+      },
+    })),
+    'sep',
+    { label: '🗑 Excluir card', danger: true, onClick: async () => {
+      if (!(await confirmDialog(`Excluir o card "${card.title}"?`))) return;
+      await attempt(() => api('DELETE', `/api/cards/${card.id}`));
+      reload();
+    } },
+  ];
 
   el.innerHTML = '<div class="board" id="board"></div>';
   const board = $('#board', el);
@@ -452,7 +573,7 @@ async function renderKanban(el, g) {
         <button class="btn add-card">+ Novo</button>
       </section>`);
     const list = $('.cards', c);
-    col.cards.forEach((card) => list.append(cardEl(card, () => openCard(card.id, cols, reload))));
+    col.cards.forEach((card) => list.append(cardEl(card, () => openCard(card.id, cols, reload), () => cardMenu(card))));
 
     const title = $('.column-title', c);
     const head = $('.column-head', c);
@@ -473,15 +594,18 @@ async function renderKanban(el, g) {
     };
     title.addEventListener('click', editTitle);
 
-    $('[data-act=menu]', c).addEventListener('click', (e) => menu(e.currentTarget, [
+    withMenu(head, () => [
+      { label: '+ Novo card', onClick: () => addCardForm(c, col, reload, cardMenu) },
       { label: '✎ Renomear', onClick: editTitle },
+      'sep',
       { label: '🗑 Excluir coluna', danger: true, onClick: async () => {
-        if (col.cards.length && !confirm(`Excluir "${col.title}" e seus ${col.cards.length} cards?`)) return;
+        const detail = col.cards.length ? `Os ${col.cards.length} cards dela também serão apagados.` : 'Isso não pode ser desfeito.';
+        if (!(await confirmDialog(`Excluir a coluna "${col.title}"?`, { detail }))) return;
         await attempt(() => api('DELETE', `/api/columns/${col.id}`));
         reload();
       } },
-    ]));
-    const startAdd = () => addCardForm(c, col, reload);
+    ], $('[data-act=menu]', c));
+    const startAdd = () => addCardForm(c, col, reload, cardMenu);
     $('[data-act=add]', c).addEventListener('click', startAdd);
     $('.add-card', c).addEventListener('click', startAdd);
 
@@ -499,9 +623,10 @@ async function renderKanban(el, g) {
   board.append(addCol);
 }
 
-function cardEl(card, onOpen) {
+function cardEl(card, onOpen, buildMenu) {
   const c = html(`
     <div class="card" draggable="true" data-id="${card.id}">
+      <button class="icon-btn more-btn" title="Opções" aria-label="Opções">⋯</button>
       ${card.label ? `<div>${labelTag(card.label)}</div>` : ''}
       <div class="card-title">${esc(card.title)}</div>
       ${card.description || card.comment_count ? `<div class="card-meta">
@@ -510,6 +635,7 @@ function cardEl(card, onOpen) {
       </div>` : ''}
     </div>`);
   c.addEventListener('click', onOpen);
+  withMenu(c, buildMenu, $('.more-btn', c));
   c.addEventListener('dragstart', (e) => {
     drag = { kind: 'card', id: card.id };
     e.dataTransfer.effectAllowed = 'move';
@@ -524,7 +650,7 @@ function cardEl(card, onOpen) {
   return c;
 }
 
-function addCardForm(colEl, col, reload) {
+function addCardForm(colEl, col, reload, cardMenu) {
   if ($('.new-card', colEl)) return $('.new-card textarea', colEl).focus();
   const form = html('<div class="new-card"><textarea class="bare" rows="1" placeholder="Digite um nome…"></textarea></div>');
   $('.cards', colEl).append(form);
@@ -545,7 +671,7 @@ function addCardForm(colEl, col, reload) {
     if (!card) return;
     added = true;
     col.cards.push(card);
-    form.before(cardEl(card, () => openCard(card.id, null, reload)));
+    form.before(cardEl(card, () => openCard(card.id, null, reload), () => cardMenu(card)));
     $('.count', colEl).textContent = col.cards.length;
     ta.value = '';
     ta.style.height = 'auto';
@@ -626,7 +752,7 @@ async function openCard(id, cols, onClose) {
       <div class="modal-title">${esc(card.title)}</div>
       <div class="props">
         <div class="prop"><div class="prop-name">▦ Coluna</div><div class="prop-value" data-prop="column"><span class="tag">${esc(colName())}</span></div></div>
-        <div class="prop"><div class="prop-name">◈ Etiqueta</div><div class="prop-value" data-prop="label">${labelTag(card.label) || '<span class="faint">Vazio</span>'}</div></div>
+        <div class="prop"><div class="prop-name">◈ Etiqueta</div><div class="prop-value" data-prop="label">${labelTag(card.label) || empty}</div></div>
         <div class="prop"><div class="prop-name">◷ Criado</div><div class="prop-value static">${fmtDate(card.created_at)}</div></div>
       </div>
       <hr>
@@ -645,11 +771,12 @@ async function openCard(id, cols, onClose) {
   $('[data-act=close]', node).addEventListener('click', close);
   $('[data-act=more]', node).addEventListener('click', (e) => menu(e.currentTarget, [
     { label: '🗑 Excluir card', danger: true, onClick: async () => {
+      if (!(await confirmDialog(`Excluir o card "${card.title}"?`))) return;
       await attempt(() => api('DELETE', `/api/cards/${id}`));
       close();
     } },
   ]));
-  inlineEdit($('.modal-title', node), (t) => (t ? patch({ title: t }) : null));
+  inlineEdit($('.modal-title', node), (t) => (t ? patch({ title: t }).then(() => (card.title = t)) : null));
 
   $('[data-prop=column]', node).addEventListener('click', (e) => menu(e.currentTarget, columns.map((c) => ({
     label: esc(c.title), checked: c.id === card.column_id,
@@ -666,7 +793,7 @@ async function openCard(id, cols, onClose) {
     onClick: async () => {
       if (await patch({ label: l })) {
         card.label = l;
-        $('[data-prop=label]', node).innerHTML = labelTag(l) || '<span class="faint">Vazio</span>';
+        $('[data-prop=label]', node).innerHTML = labelTag(l) || empty;
       }
     },
   })), { head: 'Etiqueta' }));
@@ -682,12 +809,16 @@ async function openCard(id, cols, onClose) {
         <div style="flex:1"><div class="comment-date">${fmtDate(c.created_at)}</div><div class="comment-body">${esc(c.body)}</div></div>
         <button class="icon-btn" title="Excluir">✕</button>
       </div>`).join('');
-    $$('.comment .icon-btn', node).forEach((b) => b.addEventListener('click', async () => {
-      const cid = Number(b.closest('.comment').dataset.id);
-      await attempt(() => api('DELETE', `/api/comments/${cid}`));
-      card.comments = card.comments.filter((c) => c.id !== cid);
-      drawComments();
-    }));
+    $$('.comment', node).forEach((row) => {
+      const cid = Number(row.dataset.id);
+      const remove = async () => {
+        await attempt(() => api('DELETE', `/api/comments/${cid}`));
+        card.comments = card.comments.filter((c) => c.id !== cid);
+        drawComments();
+      };
+      $('.icon-btn', row).addEventListener('click', remove);
+      withMenu(row, () => [{ label: '🗑 Excluir comentário', danger: true, onClick: remove }]);
+    });
   };
   drawComments();
 
@@ -710,7 +841,7 @@ async function openCard(id, cols, onClose) {
 
 let muralPaste = null;
 document.addEventListener('paste', (e) => {
-  if (muralPaste && !isTyping()) muralPaste(e);
+  if (muralPaste && !isTyping() && !layer.childElementCount) muralPaste(e);
 });
 window.addEventListener('hashchange', () => (muralPaste = null));
 
@@ -723,8 +854,7 @@ async function renderMural(el, g, rerenderGame) {
     <div class="mural-bar">
       <button class="btn" data-act="note">+ Nota</button>
       <button class="btn" data-act="image">+ Imagem</button>
-      <input type="file" accept="image/*" multiple hidden>
-      <span class="faint" style="font-size:12px;margin-left:8px">Clique duplo cria uma nota · cole (Ctrl+V) ou solte imagens</span>
+      <span class="faint" style="font-size:12px;margin-left:8px">Clique duplo cria uma nota · cole (Ctrl+V) ou solte imagens · clique direito para opções</span>
       <span class="spacer"></span>
       <button class="icon-btn" data-zoom="-1" title="Diminuir zoom">−</button>
       <span class="zoom-label"></span>
@@ -735,7 +865,6 @@ async function renderMural(el, g, rerenderGame) {
   const mural = $('.mural', el);
   const sizer = $('.sizer', el);
   const canvas = $('.canvas', el);
-  const fileInput = $('input[type=file]', el);
 
   const applyZoom = () => {
     canvas.style.transform = `scale(${ui.zoom})`;
@@ -766,6 +895,7 @@ async function renderMural(el, g, rerenderGame) {
 
   // Barra flutuante do item selecionado.
   const bar = html('<div class="float-bar" hidden></div>');
+  const nodeOf = (it) => $(`.bitem[data-id="${it.id}"]`, canvas);
   const select = (it) => {
     selected = it;
     $$('.bitem.selected', canvas).forEach((n) => n.classList.remove('selected'));
@@ -773,7 +903,7 @@ async function renderMural(el, g, rerenderGame) {
       bar.hidden = true;
       return;
     }
-    $(`.bitem[data-id="${it.id}"]`, canvas)?.classList.add('selected');
+    nodeOf(it)?.classList.add('selected');
     drawBar();
   };
   const drawBar = () => {
@@ -791,38 +921,60 @@ async function renderMural(el, g, rerenderGame) {
         <span class="sep"></span><button class="btn danger" data-act="del">Excluir</button>`;
     }
   };
+
+  const setColor = (it, color) => {
+    it.color = color;
+    nodeOf(it)?.style.setProperty('--bk', `var(--bk-${color})`);
+    drawBar();
+    attempt(() => api('PATCH', `/api/board/${it.id}`, { color }));
+  };
+  const setCover = async (it) => {
+    await attempt(() => api('PATCH', `/api/games/${g.id}`, { cover: it.filename }));
+    toast('Capa atualizada');
+    rerenderGame();
+  };
+
   bar.addEventListener('pointerdown', (e) => e.stopPropagation());
   bar.addEventListener('click', async (e) => {
     const it = selected;
     const b = e.target.closest('button');
     if (!it || !b) return;
-    const node = $(`.bitem[data-id="${it.id}"]`, canvas);
-    if (b.dataset.color) {
-      it.color = b.dataset.color;
-      node.style.setProperty('--bk', `var(--bk-${it.color})`);
-      drawBar();
-      attempt(() => api('PATCH', `/api/board/${it.id}`, { color: it.color }));
-    } else if (b.dataset.act === 'del') {
-      await removeItem(it);
-    } else if (b.dataset.act === 'open') {
-      lightbox(`/uploads/${it.filename}`);
-    } else if (b.dataset.act === 'caption') {
-      startEdit(it, node);
-    } else if (b.dataset.act === 'cover') {
-      await attempt(() => api('PATCH', `/api/games/${g.id}`, { cover: it.filename }));
-      toast('Capa atualizada');
-      rerenderGame();
-    }
+    if (b.dataset.color) setColor(it, b.dataset.color);
+    else if (b.dataset.act === 'del') await removeItem(it);
+    else if (b.dataset.act === 'open') lightbox(`/uploads/${it.filename}`);
+    else if (b.dataset.act === 'caption') startEdit(it, nodeOf(it));
+    else if (b.dataset.act === 'cover') await setCover(it);
   });
 
   const removeItem = async (it) => {
-    if (it.type === 'image' && !confirm('Excluir esta imagem do mural?')) return;
+    const what = it.type === 'image' ? 'esta imagem' : 'esta nota';
+    if (!(await confirmDialog(`Excluir ${what} do mural?`))) return;
     await attempt(() => api('DELETE', `/api/board/${it.id}`));
     items.splice(items.indexOf(it), 1);
-    $(`.bitem[data-id="${it.id}"]`, canvas)?.remove();
+    nodeOf(it)?.remove();
     select(null);
     hint();
     if (it.filename && it.filename === g.cover) rerenderGame();
+  };
+
+  const itemMenu = (it) => {
+    const node = nodeOf(it);
+    if (it.type === 'note') {
+      return [
+        { label: '✎ Editar texto', onClick: () => startEdit(it, node) },
+        'sep',
+        ...NOTE_COLORS.map((c) => ({ label: `<span class="swatch" style="--bk:var(--bk-${c})"></span> ${c === 'default' ? 'Padrão' : c}`, checked: it.color === c, onClick: () => setColor(it, c) })),
+        'sep',
+        { label: '🗑 Excluir nota', danger: true, onClick: () => removeItem(it) },
+      ];
+    }
+    return [
+      { label: '↗ Abrir imagem', onClick: () => lightbox(`/uploads/${it.filename}`) },
+      { label: '✎ Legenda', onClick: () => startEdit(it, node) },
+      ...(g.cover === it.filename ? [] : [{ label: '★ Usar como capa', onClick: () => setCover(it) }]),
+      'sep',
+      { label: '🗑 Excluir imagem', danger: true, onClick: () => removeItem(it) },
+    ];
   };
 
   const startEdit = (it, node) => {
@@ -858,6 +1010,13 @@ async function renderMural(el, g, rerenderGame) {
       e.stopPropagation();
       if (it.type === 'note') startEdit(it, node);
       else lightbox(`/uploads/${it.filename}`);
+    });
+    node.addEventListener('contextmenu', (e) => {
+      if (node.classList.contains('editing')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      select(it);
+      menu(e, itemMenu(it));
     });
 
     node.addEventListener('pointerdown', (e) => {
@@ -947,10 +1106,19 @@ async function renderMural(el, g, rerenderGame) {
     const p = toCanvas(e.clientX, e.clientY);
     addNote({ x: Math.round(p.x - 20), y: Math.round(p.y - 20) });
   });
+  canvas.addEventListener('contextmenu', (e) => {
+    if (e.target !== canvas && !e.target.classList.contains('mural-hint')) return;
+    e.preventDefault();
+    const p = toCanvas(e.clientX, e.clientY);
+    const pos = { x: Math.round(p.x), y: Math.round(p.y) };
+    menu(e, [
+      { label: '+ Nota aqui', onClick: () => addNote(pos) },
+      { label: '+ Imagem aqui', onClick: async () => uploadImages(await pickFile('image/*', true), pos) },
+    ]);
+  });
 
   $('[data-act=note]', el).addEventListener('click', () => addNote(viewCenter()));
-  $('[data-act=image]', el).addEventListener('click', () => fileInput.click());
-  fileInput.addEventListener('change', () => uploadImages(fileInput.files, viewCenter()));
+  $('[data-act=image]', el).addEventListener('click', async () => uploadImages(await pickFile('image/*', true), viewCenter()));
 
   mural.addEventListener('dragover', (e) => {
     if (![...e.dataTransfer.types].includes('Files')) return;
@@ -993,6 +1161,238 @@ async function renderMural(el, g, rerenderGame) {
   });
 }
 
+// --- Personagens -------------------------------------------------------
+
+async function renderCharacters(el, g) {
+  const list = await attempt(() => api('GET', `/api/games/${g.id}/characters`));
+  if (!list) return;
+  const reload = () => renderCharacters(el, g);
+
+  el.innerHTML = `
+    <div class="toolbar">
+      <span class="muted">${list.length} personage${list.length === 1 ? 'm' : 'ns'}</span>
+      <span class="spacer"></span>
+      <button class="btn primary" data-act="new">Novo personagem</button>
+    </div>
+    <div class="gallery chars">
+      ${list.map((c) => `
+        <div class="folder char" data-id="${c.id}">
+          <div class="folder-cover">${c.photo ? `<img src="/uploads/${esc(c.photo)}" alt="" loading="lazy">` : '<span class="big-icon faint">♟</span>'}</div>
+          <button class="icon-btn more-btn" title="Opções" aria-label="Opções">⋯</button>
+          <div class="folder-body">
+            <div class="folder-name"><span>${esc(c.name)}</span></div>
+            <div class="folder-meta">${roleTag(c.role)}${stageTag(c.stage)}</div>
+            <div class="folder-meta faint">${c.model ? `<span>◆ ${esc(c.model_name || 'modelo 3D')}</span>` : '<span>sem modelo 3D</span>'}</div>
+          </div>
+        </div>`).join('')}
+      <button class="folder new" data-act="new">+ Novo personagem</button>
+    </div>`;
+
+  const create = async () => {
+    const c = await attempt(() => api('POST', `/api/games/${g.id}/characters`, { name: 'Novo personagem' }));
+    if (c) openCharacter(c.id, reload, { focusName: true });
+  };
+  $$('[data-act=new]', el).forEach((b) => b.addEventListener('click', create));
+
+  $$('.char', el).forEach((card) => {
+    const c = list.find((x) => x.id === Number(card.dataset.id));
+    card.addEventListener('click', () => openCharacter(c.id, reload));
+    withMenu(card, () => [
+      { label: '↗ Abrir', onClick: () => openCharacter(c.id, reload) },
+      ...(c.photo ? [{ label: '⤢ Ver foto', onClick: () => lightbox(`/uploads/${c.photo}`) }] : []),
+      ...(c.model ? [{ label: '⬇ Baixar modelo', onClick: () => downloadModel(c) }] : []),
+      'sep',
+      { label: '🗑 Excluir personagem', danger: true, onClick: () => deleteCharacter(c, reload) },
+    ], $('.more-btn', card));
+  });
+}
+
+async function deleteCharacter(c, after) {
+  if (!(await confirmDialog(`Excluir "${c.name}"?`, { detail: 'A foto, o modelo 3D e a ficha serão apagados. Isso não pode ser desfeito.' }))) return false;
+  if (!(await attempt(() => api('DELETE', `/api/characters/${c.id}`)))) return false;
+  toast(`"${c.name}" excluído`);
+  after?.();
+  return true;
+}
+
+function downloadModel(c) {
+  const a = html(`<a href="/uploads/${esc(c.model)}" download="${esc(c.model_name || c.model)}"></a>`);
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+let modelViewerLoaded = false;
+function ensureModelViewer() {
+  if (modelViewerLoaded) return;
+  modelViewerLoaded = true;
+  const s = document.createElement('script');
+  s.type = 'module';
+  s.src = 'https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js';
+  document.head.append(s);
+}
+
+async function openCharacter(id, onClose, { focusName = false } = {}) {
+  let c = await attempt(() => api('GET', `/api/characters/${id}`));
+  if (!c) return;
+
+  const node = html('<div class="modal char-modal"></div>');
+  const close = openModal(node, () => onClose?.());
+  const patch = async (p) => {
+    const updated = await attempt(() => api('PATCH', `/api/characters/${id}`, p));
+    if (updated) c = updated;
+    return updated;
+  };
+  const sendFile = async (kind, file) => {
+    if (!file) return;
+    const fd = new FormData();
+    fd.append('file', file, file.name || 'colada.png');
+    toast(kind === 'model' ? 'Enviando modelo…' : 'Enviando foto…');
+    const updated = await attempt(() => api('POST', `/api/characters/${id}/${kind}`, fd));
+    if (!updated) return;
+    c = updated;
+    draw();
+  };
+  const removeFile = async (kind) => {
+    const what = kind === 'model' ? 'o modelo 3D' : 'a foto';
+    if (!(await confirmDialog(`Remover ${what} de "${c.name}"?`, { ok: 'Remover', detail: 'O arquivo será apagado do GameDev+.' }))) return;
+    const updated = await attempt(() => api('DELETE', `/api/characters/${id}/${kind}`));
+    if (!updated) return;
+    c = updated;
+    draw();
+  };
+
+  const draw = () => {
+    const viewable = c.model && VIEWABLE_MODELS.test(c.model);
+    if (viewable) ensureModelViewer();
+    node.innerHTML = `
+      <div class="modal-top">
+        <button class="icon-btn" data-act="more" title="Mais">⋯</button>
+        <button class="icon-btn" data-act="close" title="Fechar">✕</button>
+      </div>
+      <div class="char-hero">
+        <div class="char-photo ${c.photo ? '' : 'empty'}" data-drop="photo">
+          ${c.photo
+            ? `<img src="/uploads/${esc(c.photo)}" alt="Foto de ${esc(c.name)}">
+               <div class="char-photo-actions"><button class="btn" data-act="photo">Trocar</button><button class="btn" data-act="rm-photo">Remover</button></div>`
+            : '<button class="btn" data-act="photo">+ Adicionar foto</button><span class="faint" style="font-size:12px">ou solte / cole uma imagem</span>'}
+        </div>
+        <div class="char-main">
+          <div class="modal-title" data-name>${esc(c.name)}</div>
+          <div class="props">
+            <div class="prop"><div class="prop-name">♟ Papel</div><div class="prop-value" data-prop="role">${roleTag(c.role) || empty}</div></div>
+            <div class="prop"><div class="prop-name">◈ Arte</div><div class="prop-value" data-prop="stage">${stageTag(c.stage)}</div></div>
+            <div class="prop"><div class="prop-name">◆ Modelo 3D</div><div class="prop-value" data-prop="model">${c.model ? `<span class="file-chip">${esc(c.model_name || c.model)}</span>` : '<span class="faint">Enviar arquivo (.glb, .gltf, .fbx, .obj, .blend…)</span>'}</div></div>
+            <div class="prop"><div class="prop-name">◷ Atualizado</div><div class="prop-value static">${fmtDate(c.updated_at)}</div></div>
+          </div>
+        </div>
+      </div>
+      ${viewable ? `<div class="viewer" data-drop="model"><model-viewer src="/uploads/${esc(c.model)}" camera-controls auto-rotate shadow-intensity="1" exposure="1.1" interaction-prompt="none" alt="Modelo 3D de ${esc(c.name)}"></model-viewer><span class="viewer-hint faint">Arraste para girar · role para zoom</span></div>`
+        : c.model ? '<p class="faint" style="font-size:13px">Pré-visualização 3D disponível para .glb e .gltf. Este arquivo pode ser baixado pelo menu ⋯ do modelo.</p>' : ''}
+      <hr>
+      <div class="h3">Descrição</div>
+      <textarea class="bare desc" placeholder="Quem é, história, personalidade, como se move, como luta…">${esc(c.description)}</textarea>
+      <hr>
+      <div class="h3">Atributos</div>
+      <div class="attrs"></div>
+      <button class="btn add-attr">+ Adicionar atributo</button>`;
+
+    $('[data-act=close]', node).addEventListener('click', close);
+    $('[data-act=more]', node).addEventListener('click', (e) => menu(e.currentTarget, [
+      { label: '🗑 Excluir personagem', danger: true, onClick: async () => {
+        if (await deleteCharacter(c)) close();
+      } },
+    ]));
+    inlineEdit($('[data-name]', node), (name) => (name ? patch({ name }) : ($('[data-name]', node).textContent = c.name)));
+
+    $$('[data-act=photo]', node).forEach((b) => b.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      sendFile('photo', (await pickFile('image/*'))[0]);
+    }));
+    $('[data-act=rm-photo]', node)?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeFile('photo');
+    });
+    const img = $('.char-photo img', node);
+    img?.addEventListener('click', () => lightbox(img.src));
+
+    $('[data-prop=role]', node).addEventListener('click', (e) => menu(e.currentTarget, Object.keys(ROLES).map((r) => ({
+      label: r ? roleTag(r) : '<span class="faint">Sem papel</span>', checked: r === c.role,
+      onClick: async () => { if (await patch({ role: r })) $('[data-prop=role]', node).innerHTML = roleTag(r) || empty; },
+    })), { head: 'Papel no jogo' }));
+    $('[data-prop=stage]', node).addEventListener('click', (e) => menu(e.currentTarget, Object.keys(STAGES).map((s) => ({
+      label: stageTag(s), checked: s === c.stage,
+      onClick: async () => { if (await patch({ stage: s })) $('[data-prop=stage]', node).innerHTML = stageTag(s); },
+    })), { head: 'Etapa da arte' }));
+    $('[data-prop=model]', node).addEventListener('click', async (e) => {
+      const pick = async () => sendFile('model', (await pickFile('.glb,.gltf,.fbx,.obj,.blend,.vrm,.dae,.stl'))[0]);
+      if (!c.model) return pick();
+      menu(e.currentTarget, [
+        { label: '⬇ Baixar', onClick: () => downloadModel(c) },
+        { label: '⇄ Trocar arquivo', onClick: pick },
+        'sep',
+        { label: '🗑 Remover modelo', danger: true, onClick: () => removeFile('model') },
+      ]);
+    });
+
+    const desc = $('.desc', node);
+    autosize(desc);
+    desc.addEventListener('change', () => patch({ description: desc.value }));
+
+    drawAttrs();
+
+    // Soltar arquivos: imagens viram a foto, modelos viram o modelo 3D.
+    node.ondragover = (e) => {
+      if ([...e.dataTransfer.types].includes('Files')) e.preventDefault();
+    };
+    node.ondrop = (e) => {
+      const f = e.dataTransfer.files[0];
+      if (!f) return;
+      e.preventDefault();
+      sendFile(f.type.startsWith('image/') ? 'photo' : 'model', f);
+    };
+  };
+
+  const drawAttrs = () => {
+    const box = $('.attrs', node);
+    const attrs = c.attributes.length ? c.attributes : [];
+    box.innerHTML = attrs.map((a, i) => `
+      <div class="attr" data-i="${i}">
+        <input class="bare attr-key" value="${esc(a.key)}" placeholder="Atributo">
+        <textarea class="bare attr-value" rows="1" placeholder="Valor">${esc(a.value)}</textarea>
+        <button class="icon-btn" title="Remover">✕</button>
+      </div>`).join('') || '<p class="faint" style="margin:4px 0">Nenhum atributo. Ex.: Altura, Arma, Fraqueza, Arena…</p>';
+    const read = () => $$('.attr', box).map((row) => ({ key: $('.attr-key', row).value, value: $('.attr-value', row).value }));
+    $$('.attr', box).forEach((row) => {
+      autosize($('.attr-value', row));
+      $$('input, textarea', row).forEach((f) => f.addEventListener('change', () => patch({ attributes: read() })));
+      $('.icon-btn', row).addEventListener('click', async () => {
+        row.remove();
+        await patch({ attributes: read() });
+        drawAttrs();
+      });
+    });
+    $('.add-attr', node).onclick = () => {
+      c.attributes = [...read(), { key: '', value: '' }];
+      drawAttrs();
+      $$('.attr-key', box).at(-1)?.focus();
+    };
+  };
+
+  node.addEventListener('paste', (e) => {
+    if (isTyping()) return;
+    const f = [...e.clipboardData.items].find((i) => i.kind === 'file')?.getAsFile();
+    if (f?.type.startsWith('image/')) sendFile('photo', f);
+  });
+
+  draw();
+  if (focusName) {
+    const n = $('[data-name]', node);
+    n.focus();
+    document.getSelection().selectAllChildren(n);
+  }
+}
+
 // --- Visão geral -------------------------------------------------------
 
 async function renderOverview(el, g) {
@@ -1003,6 +1403,7 @@ async function renderOverview(el, g) {
       <div class="stats">
         <a class="stat" href="#/jogo/${g.id}/kanban"><b>${g.card_count}</b><span>cards no kanban</span></a>
         <a class="stat" href="#/jogo/${g.id}/mural"><b>${g.board_count}</b><span>itens no mural</span></a>
+        <a class="stat" href="#/jogo/${g.id}/personagens"><b>${g.character_count}</b><span>personagens</span></a>
         <div class="stat"><b>${notes.length}</b><span>entradas no diário</span></div>
       </div>
 
@@ -1044,17 +1445,17 @@ async function renderOverview(el, g) {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) form.requestSubmit();
   });
 
-  $$('.entry .icon-btn', el).forEach((b) => b.addEventListener('click', async () => {
-    if (!confirm('Excluir esta entrada do diário?')) return;
-    await attempt(() => api('DELETE', `/api/notes/${b.closest('.entry').dataset.id}`));
-    renderOverview(el, g);
-  }));
-
-  $('#del-game', el).addEventListener('click', async () => {
-    if (!confirm(`Excluir "${g.name}" com kanban, mural e diário? Isso não pode ser desfeito.`)) return;
-    await attempt(() => api('DELETE', `/api/games/${g.id}`));
-    location.hash = '#/';
+  $$('.entry', el).forEach((row) => {
+    const remove = async () => {
+      if (!(await confirmDialog('Excluir esta entrada do diário?'))) return;
+      await attempt(() => api('DELETE', `/api/notes/${row.dataset.id}`));
+      renderOverview(el, g);
+    };
+    $('.icon-btn', row).addEventListener('click', remove);
+    withMenu(row, () => [{ label: '🗑 Excluir entrada', danger: true, onClick: remove }]);
   });
+
+  $('#del-game', el).addEventListener('click', () => deleteGame(g));
 }
 
 route();

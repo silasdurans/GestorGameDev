@@ -1,8 +1,8 @@
 {
-  "name": "gestor-gamedev",
+  "name": "gamedev-plus",
   "version": "0.1.0",
   "private": true,
-  "description": "Plataforma interna para acompanhar o desenvolvimento dos jogos: status, ideias, diário e referências.",
+  "description": "GameDev+: plataforma interna para acompanhar o desenvolvimento dos jogos (kanban, mural, personagens e diário).",
   "main": "server.js",
   "type": "commonjs",
   "engines": {
@@ -10,7 +10,8 @@
   },
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "importar:great-swamp": "node ferramentas/importar-great-swamp.js"
   },
   "dependencies": {
     "express": "^4.21.2",
